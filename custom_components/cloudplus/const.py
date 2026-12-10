@@ -34,6 +34,7 @@ APP_PROFILE_NAMES = {
     "arenti": "Arenti",
     "heimlife": "HeimLife",
     "yesihome": "YesIHome",
+    "pettec": "PetTec (Snoop Cube)",
 }
 APP_PROFILES = list(APP_PROFILE_NAMES)
 
@@ -47,6 +48,12 @@ PHONE_TYPE = "a"
 
 DEFAULT_CA_KEY = "bc29be30292a4309877807e101afbd51"
 DEFAULT_CA_SECRET = "35a69fd1-6527-4566-b190-921f9a651488"
+
+# The PetTec Snoop Cube app (sourceApp 11) ships its own X-Ca key pair in its
+# Android manifest and signs unauthenticated requests with it. Same values as
+# github.com/woorari/pettec-home-assistant, whose login works with them.
+SNOOPCUBE_CA_KEY = "aTCOXp79xCGLFdb1HfBAPoQadWMdFsIF"
+SNOOPCUBE_CA_SECRET = "txcAJ2ec+D3nUYRHaXfriovwW9xhUUEC"
 
 DES_KEY = b"123456781234567812345678"
 DES_IV = b"01234567"

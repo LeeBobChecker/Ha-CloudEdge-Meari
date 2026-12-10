@@ -35,6 +35,8 @@ from .const import (
     PHONE_TYPE,
     PTZ_DIRECTIONS,
     REDIRECT_URL,
+    SNOOPCUBE_CA_KEY,
+    SNOOPCUBE_CA_SECRET,
     TTID,
 )
 from .url_util import parse_host as _host
@@ -64,6 +66,9 @@ class AppProfileConfig:
     signaling_app_ver: str = ""
     encrypted_login: bool = False
     vvp_stream_flag: int = 1
+    # X-Ca (key, secret) pairs for requests made before login, in the order
+    # to try them. Empty means the shared Meari SDK pair.
+    ca_credentials: tuple[tuple[str, str], ...] = ()
 
 
 APP_PROFILE_CONFIG: dict[str, AppProfileConfig] = {
@@ -114,6 +119,22 @@ APP_PROFILE_CONFIG: dict[str, AppProfileConfig] = {
         vvp_stream_flag=0,
     ),
     "yesihome": AppProfileConfig("119", "6.2.0", "1061", REDIRECT_URL, "119"),
+    # PetTec "Snoop Cube" app (Pet Cam 360, Cam Lite, Cam Free, Cam Buddy …).
+    # sourceApp, version and key pair come from the Snoop Cube 5.10.1 APK via
+    # github.com/woorari/pettec-home-assistant; partnerId follows the
+    # partnerId == sourceApp pattern of every other profile. The app's own key
+    # pair is tried first, the shared Meari SDK pair second.
+    "pettec": AppProfileConfig(
+        "11",
+        "5.10.1",
+        "510",
+        REDIRECT_URL,
+        "11",
+        ca_credentials=(
+            (SNOOPCUBE_CA_KEY, SNOOPCUBE_CA_SECRET),
+            (DEFAULT_CA_KEY, DEFAULT_CA_SECRET),
+        ),
+    ),
 }
 
 PLATFORM_REGIONS = {"eu", "us", "as", "cn"}
@@ -314,6 +335,12 @@ class MeariApiClient:
         self._signaling_app_ver = cfg.signaling_app_ver or f"{cfg.app_ver}a16"
         self._encrypted_login = cfg.encrypted_login
         self.vvp_stream_flag = cfg.vvp_stream_flag
+        candidates = cfg.ca_credentials or ((DEFAULT_CA_KEY, DEFAULT_CA_SECRET),)
+        # Keep the pair a previous login found working; start over only when
+        # the profile's candidates change.
+        if candidates != getattr(self, "_ca_candidates", None):
+            self._ca_candidates = candidates
+            self._ca_index = 0
 
     def _apply_platform_defaults(self) -> None:
         code = _region_code(self.api_server, self.openapi_server, self.platform_domain)
@@ -361,8 +388,7 @@ class MeariApiClient:
             ca_key = self.user_token
             sign_key = self.user_token
         else:
-            ca_key = DEFAULT_CA_KEY
-            sign_key = DEFAULT_CA_SECRET
+            ca_key, sign_key = self._ca_candidates[self._ca_index]
         msg = (
             f"api=/ppstrongs/{api_path}"
             f"|X-Ca-Key={ca_key}"
@@ -489,7 +515,7 @@ class MeariApiClient:
         """Full login: redirect → login → IoT config → device list."""
         with self._request_lock:
             self._select_profile(self.app_profile)
-            self._redirect()
+            self._redirect_with_key_fallback()
             self._do_login()
             self._get_iot_config()
             self._get_devices()
@@ -504,6 +530,39 @@ class MeariApiClient:
             ):
                 return
             self.login()
+
+    def _redirect_with_key_fallback(self) -> None:
+        """Run the redirect, trying the profile's other X-Ca pairs if it fails.
+
+        The redirect is the first signed request and carries no password, so
+        a rejected key pair shows up here without costing a login attempt.
+        The pair that works stays selected for the login and later logins.
+        """
+        count = len(self._ca_candidates)
+        start = self._ca_index
+        last_err: Exception | None = None
+        for step in range(count):
+            self._ca_index = (start + step) % count
+            try:
+                self._redirect()
+            except (RuntimeError, requests.RequestException, KeyError, ValueError) as err:
+                last_err = err
+                if count > 1:
+                    _LOGGER.debug(
+                        "Redirect with app key pair %d/%d failed for profile %s: %s",
+                        self._ca_index + 1, count, self.app_profile, err,
+                    )
+                continue
+            if step:
+                _LOGGER.info(
+                    "Profile %s: redirect accepted app key pair %d/%d",
+                    self.app_profile, self._ca_index + 1, count,
+                )
+            return
+        self._ca_index = start
+        if last_err is None:  # only if a profile listed no key pair at all
+            raise RuntimeError(f"No app key pair for profile {self.app_profile}")
+        raise last_err
 
     def _redirect(self) -> None:
         ts = int(time.time() * 1000)

@@ -1,8 +1,8 @@
 # Protocol Reference
 
 Wire-level notes for the Meari / VVP / PPStrong stack used by CloudEdge,
-CloudPlus, Meari, ANRAN, ieGeek, Arenti, BoifunCam, HeimLife and YesIHome battery
-cameras. These are the load-bearing facts the integration relies on — change
+CloudPlus, Meari, ANRAN, ieGeek, Arenti, BoifunCam, HeimLife, YesIHome and PetTec
+(Snoop Cube) cameras. These are the load-bearing facts the integration relies on — change
 them at your peril.
 
 For control-flow patterns built on top of these primitives (live-start
@@ -25,9 +25,16 @@ ordering, source-idle recovery, wake retries) see [streaming.md](streaming.md).
   - `heimlife` → HeimLife (HeimVision) app identity via the
     `apis.meari.com.cn` redirect host, VVP stream flag `0`
   - `yesihome` → YesIHome app identity on the CloudEdge API, VVP stream flag `1`
+  - `pettec` → PetTec Snoop Cube app identity (`sourceApp` 11) on the
+    CloudEdge API, VVP stream flag `1` (not yet confirmed on a live camera)
 - Each profile supplies the official app's `sourceApp`, `partnerId`, version
   and version code. These values are part of login account encryption and are
   not interchangeable between branded apps.
+- Requests made before login are signed with an X-Ca key pair. All profiles
+  use the shared Meari SDK pair except `pettec`, which tries the Snoop Cube
+  app's own pair first and the SDK pair second. The first signed request, the
+  redirect, carries no password, so the fallback happens there; the pair that
+  works stays selected for the login and later logins.
 - Login starts with the app redirect endpoint, then normal signed Meari API
   requests fetch device lists, IoT config, model values, wake controls and
   OpenAPI credentials.

@@ -28,9 +28,27 @@ The account profile must match the app used to register the account:
 - HeimLife (HeimVision)
 - ieGeek
 - YesIHome (Android package `com.yesihome.smartlife`)
+- PetTec Snoop Cube (Pet Cam 360, Cam Lite, Cam Free, Cam Buddy, …) —
+  profile `PetTec (Snoop Cube)`, see [PetTec notes](#pettec-snoop-cube-notes)
 
 These apps use the same underlying Meari platform, but the server requires
-each app's own identity during login.s
+each app's own identity during login.
+
+### PetTec (Snoop Cube) notes
+
+PetTec cameras are Meari devices sold under the PetTec brand and paired with
+the **Snoop Cube** app (Stage10 GmbH). Pick the profile **PetTec (Snoop Cube)**
+and, for a German account, country code `DE` and phone code `49`.
+
+- The profile uses the Snoop Cube app identity (`sourceApp` 11, app 5.10.1)
+  and signs its first requests with the key pair from the Snoop Cube app. If
+  the server rejects that pair, it falls back to the shared Meari SDK pair and
+  logs which one worked.
+- The VVP stream flag for this app is not confirmed yet (`1` is used, like
+  most profiles). If live view stays black while the camera reports itself as
+  streaming, please open an issue with debug logs.
+- As with every Meari app, use a **second Snoop Cube account** with the camera
+  shared to it, so HA and your phone don't log each other out.
 
 ---
 

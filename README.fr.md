@@ -31,6 +31,8 @@ compte :
 - HeimLife (HeimVision)
 - ieGeek
 - YesIHome (paquet Android `com.yesihome.smartlife`)
+- PetTec Snoop Cube (Pet Cam 360, Cam Lite, Cam Free, Cam Buddy, …) — profil
+  `PetTec (Snoop Cube)`
 
 Ces applications reposent sur la même plateforme Meari, mais le serveur exige
 l'identité propre à chaque application lors de la connexion.
