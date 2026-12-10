@@ -16,7 +16,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from .const import CONF_CHARGING_MODE, CONF_CHARGING_RESTORE, DOMAIN
 from .coordinator import CloudEdgeMeariCoordinator
 from .coordinator.state import CHARGING_OFF_ONLY, CHARGING_OFF_SETTINGS
-from .entity import CloudEdgeMeariEntity, CloudEdgeMeariIotEntity
+from .entity import CloudEdgeMeariEntity, CloudEdgeMeariIotEntity, is_pettec_entry
 from .meari_commands import (
     ABNORMAL_NOISE_ENABLE,
     ANTI_JAMMING,
@@ -147,12 +147,15 @@ async def async_setup_entry(
         entities.append(CloudEdgeMeariLampSwitch(coord, entry))
     else:
         _add_lamp_switch_when_reported(coord, entry, async_add_entities)
-    entities.extend(
+    iot_switches = [
         CloudEdgeMeariIotSwitch(coord, entry, spec)
         for spec in IOT_SWITCHES
         if (spec.feature and coord.supports_iot(spec.feature))
         or coord.has_iot_code(spec.code)
-    )
+    ]
+    entities.extend(iot_switches)
+    if any(switch.spec_code == SLEEP_MODE for switch in iot_switches):
+        entities.append(CloudEdgeMeariCameraPowerSwitch(coord, entry))
     async_add_entities(entities)
 
 
@@ -205,6 +208,15 @@ class CloudEdgeMeariIotSwitch(CloudEdgeMeariIotEntity, SwitchEntity):
     ) -> None:
         super().__init__(coordinator, entry, spec)
         self._attr_unique_id = f"{coordinator.device_uuid}_iot_switch_{spec.code}"
+        if spec.code == SLEEP_MODE and is_pettec_entry(entry):
+            # PetTec users get the Camera switch below; the inverted Sleep
+            # Mode switch for the same value would only confuse.
+            self._attr_entity_registry_enabled_default = False
+
+    @property
+    def spec_code(self) -> int:
+        """The IoT code this switch writes."""
+        return self._spec.code
 
     @property
     def is_on(self) -> bool:
@@ -229,6 +241,57 @@ class CloudEdgeMeariIotSwitch(CloudEdgeMeariIotEntity, SwitchEntity):
             self._coordinator.set_iot_value,
             self._spec.code,
             0,
+        )
+        self.async_write_ha_state()
+
+
+CAMERA_POWER_SPEC = IotSwitchSpec("sleep_mode", SLEEP_MODE, "Camera", "mdi:cctv")
+SLEEP_MODE_AWAKE = 0
+SLEEP_MODE_ASLEEP = 1
+SLEEP_MODE_PRIVACY = 2
+
+
+class CloudEdgeMeariCameraPowerSwitch(CloudEdgeMeariIotEntity, SwitchEntity):
+    """Camera on/off: the Sleep Mode value read the other way round.
+
+    Sleep Mode (IoT 118) is 0 while the camera is awake, 1 asleep and 2 in
+    privacy mode, as confirmed on a PetTec Pet Cam 360 in the Snoop Cube app.
+    """
+
+    def __init__(
+        self,
+        coordinator: CloudEdgeMeariCoordinator,
+        entry: ConfigEntry,
+    ) -> None:
+        super().__init__(coordinator, entry, CAMERA_POWER_SPEC)
+        self._attr_unique_id = f"{coordinator.device_uuid}_camera_power"
+
+    @property
+    def is_on(self) -> bool:
+        try:
+            return int(self._iot_value) == SLEEP_MODE_AWAKE
+        except (TypeError, ValueError):
+            return False
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        try:
+            privacy = int(self._iot_value) == SLEEP_MODE_PRIVACY
+        except (TypeError, ValueError):
+            privacy = False
+        return {"privacy_mode": privacy}
+
+    async def async_turn_on(self, **_kwargs: Any) -> None:
+        """Wake the camera (Sleep Mode off)."""
+        await self.hass.async_add_executor_job(
+            self._coordinator.set_iot_value, SLEEP_MODE, SLEEP_MODE_AWAKE
+        )
+        self.async_write_ha_state()
+
+    async def async_turn_off(self, **_kwargs: Any) -> None:
+        """Put the camera to sleep (Sleep Mode on)."""
+        await self.hass.async_add_executor_job(
+            self._coordinator.set_iot_value, SLEEP_MODE, SLEEP_MODE_ASLEEP
         )
         self.async_write_ha_state()
 

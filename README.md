@@ -161,7 +161,7 @@ discovered from the camera's IoT model values.
 
 | Entity              | Platform        | Purpose |
 |---------------------|-----------------|---------|
-| Camera              | `camera`        | Live preview + `stream_source` for go2rtc / Frigate. |
+| Camera              | `camera`        | Live preview + `stream_source` for go2rtc / Frigate. Enabled by default on battery cameras and on PetTec cameras; other mains cameras usually offer RTSP, so enable it yourself if you want the P2P stream. |
 | Motion              | `binary_sensor` | PIR / motion / AI alert (person, pet, package, etc.). |
 | Camera Awake        | `binary_sensor` | True while the camera is actively streaming. |
 | Charging            | `binary_sensor` | USB charging state (battery cameras). |
@@ -187,6 +187,10 @@ setup and exposes only those that exist. Expect a subset of:
   Sensor, Floodlight / Siren Linkage, Face Recognition, Sleep Mode, RGB
   Light, Anti-Jamming, PTZ Patrol, Laser Toy, Pet Alarm, HomeKit, Auto
   Update, OSD Watermark, Brand Logo, Sound, Lamp.
+- **Camera** switch on every camera with Sleep Mode: on = camera awake. It is
+  Sleep Mode read the other way round (Sleep Mode value `0` awake, `1` asleep,
+  `2` privacy; the `privacy_mode` attribute shows the last one). On PetTec
+  accounts the Sleep Mode switch itself starts disabled.
 - **Numbers** (sliders): Motion / Sound / Human / PIR Sensitivity, PIR
   Interval, Floodlight Brightness & Duration, Speaker Volume, Warm Light
   Brightness.

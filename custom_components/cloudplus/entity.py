@@ -8,8 +8,14 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import callback
 from homeassistant.helpers.entity import Entity
 
-from .const import DOMAIN
+from .const import CONF_APP_PROFILE, DOMAIN, PETTEC_APP_PROFILE
 from .coordinator import CloudEdgeMeariCoordinator
+
+
+def is_pettec_entry(entry: ConfigEntry) -> bool:
+    """Whether *entry* belongs to a PetTec (Snoop Cube) account."""
+    data = getattr(entry, "data", None) or {}
+    return str(data.get(CONF_APP_PROFILE, "")).lower() == PETTEC_APP_PROFILE
 
 
 class CloudEdgeMeariEntity(Entity):

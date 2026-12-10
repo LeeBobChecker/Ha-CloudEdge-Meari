@@ -47,13 +47,13 @@ derived from the camera's IoT model:
 
 | File | Core | IoT-driven |
 |------|------|------------|
-| `camera.py` | Live + idle MPEG-TS stream. | — |
+| `camera.py` | Live + idle MPEG-TS stream; enabled by default for battery and PetTec cameras. | — |
 | `binary_sensor.py` | Motion / Awake / Charging. | — |
 | `button.py` | Wake Camera, Sleep Camera. | — |
 | `sensor.py` | Battery, Battery Reported, Charge Status. | Temperature, Humidity, WiFi Signal. |
 | `number.py` | Motion Timeout. | Sensitivities, intervals, brightness, volume… |
 | `select.py` | Stream Host Mode, Stream Quality, Lens (dual-lens cameras). | Day/Night, SD record, anti-flicker… |
-| `switch.py` | Wake on Motion, Charging Mode (battery cameras). | LED, PIR, ONVIF, HomeKit, sirens… |
+| `switch.py` | Wake on Motion, Charging Mode (battery cameras). | LED, PIR, ONVIF, HomeKit, sirens…; Camera (Sleep Mode inverted: `0` awake, `1` asleep, `2` privacy) wherever Sleep Mode exists. |
 
 IoT entities are gated on `coordinator.supports_iot(feature)` or
 `coordinator.has_iot_code(code)`. `coordinator.iot_capability(name)` preserves

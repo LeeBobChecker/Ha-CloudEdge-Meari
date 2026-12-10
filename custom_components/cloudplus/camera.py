@@ -13,7 +13,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from .const import DOMAIN
 from .coordinator import CloudEdgeMeariCoordinator
 from .coordinator.stream_server import HTTP_STREAM_PATH
-from .entity import CloudEdgeMeariEntity
+from .entity import CloudEdgeMeariEntity, is_pettec_entry
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -39,7 +39,11 @@ class CloudEdgeMeariCamera(CloudEdgeMeariEntity, Camera):
     ) -> None:
         """Initialize the camera."""
         super().__init__(coordinator, entry)
-        self._attr_entity_registry_enabled_default = coordinator.is_battery_camera
+        # Mains cameras usually also offer RTSP, so their P2P stream starts
+        # disabled. PetTec (Snoop Cube) cameras have no other stream.
+        self._attr_entity_registry_enabled_default = (
+            coordinator.is_battery_camera or is_pettec_entry(entry)
+        )
         self._attr_unique_id = f"{coordinator.device_uuid}_camera"
         self._provider_port: int | None = None
 

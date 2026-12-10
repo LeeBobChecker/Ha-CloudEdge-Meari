@@ -37,6 +37,7 @@ APP_PROFILE_NAMES = {
     "pettec": "PetTec (Snoop Cube)",
 }
 APP_PROFILES = list(APP_PROFILE_NAMES)
+PETTEC_APP_PROFILE = "pettec"
 
 # CloudEdge / Meari API
 PARTNER_ID = "77"
