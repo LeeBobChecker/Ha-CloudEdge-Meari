@@ -77,12 +77,22 @@ class PetTecProfileTests(unittest.TestCase):
 
     def test_when_every_pair_fails_the_last_error_is_raised(self):
         api = client("pettec")
+        api._select_profile("pettec")
+        api._legacy_login = False  # a multi-pair profile without the legacy login
         api._redirect.side_effect = RuntimeError("Redirect failed")
         with self.assertRaises(RuntimeError):
-            api.login()
+            api._redirect_with_key_fallback()
         self.assertEqual(api._redirect.call_count, 2)
         self.assertEqual(api._ca_index, 0)
-        api._do_login.assert_not_called()
+
+    def test_pettec_logs_in_on_the_redirect_host_when_every_redirect_fails(self):
+        api = client("pettec")
+        api._redirect.side_effect = RuntimeError("Redirect failed")
+        api.login()
+        self.assertEqual(api._redirect.call_count, 2)
+        self.assertEqual(api.api_server, API.REDIRECT_URL)
+        self.assertEqual(api._ca_index, 0)
+        api._do_login.assert_called_once()
 
     def test_single_pair_profiles_keep_their_behaviour(self):
         api = client("cloudedge")
@@ -101,6 +111,86 @@ class PetTecProfileTests(unittest.TestCase):
         api.user_token = "token-123"
         headers = api._ca_headers("/v2/app/config/pf/init")
         self.assertEqual(headers["X-Ca-Key"], "token-123")
+
+
+def answer(code: str, msg: str = "", result: dict | None = None) -> Mock:
+    """A login HTTP response carrying *code*."""
+    response = Mock()
+    response.raise_for_status.return_value = None
+    response.json.return_value = {"resultCode": code, "resultMsg": msg, "result": result or {}}
+    return response
+
+
+OK_RESULT = {
+    "userID": 42,
+    "userToken": "token-abc",
+    "clientId": "client-1",
+    "imageUrl": "https://apis-eu-frankfurt.cloudedge360.com/avatar/42.png",
+}
+
+
+def login_client(profile: str, *responses: Mock) -> object:
+    """A client after a successful redirect, whose login POSTs return *responses*."""
+    api = API.MeariApiClient("cat@example.invalid", "pw", "DE", "49", profile)
+    api._select_profile(profile)
+    api.api_server = "https://apis-redirected.example"
+    api._apply_login_iot_config = Mock()
+    api._http_post = Mock(side_effect=list(responses))
+    return api
+
+
+class LegacyLoginTests(unittest.TestCase):
+    def test_pettec_first_sends_the_snoop_cube_login(self):
+        api = login_client("pettec", answer("1001", result=OK_RESULT))
+        api._do_login()
+        url, kwargs = api._http_post.call_args.args[0], api._http_post.call_args.kwargs
+        self.assertEqual(url, API.REDIRECT_URL + "/meari/app/login")
+        body = kwargs["data"]
+        self.assertEqual(body["userAccount"], "cat@example.invalid")
+        self.assertEqual(body["iotType"], "3")
+        self.assertEqual(body["sourceApp"], "11")
+        self.assertNotIn("localTime", body)
+        self.assertEqual(kwargs["headers"]["X-Ca-Key"], API.SNOOPCUBE_CA_KEY)
+        self.assertNotIn("+", kwargs["headers"]["X-Ca-Sign"])
+        self.assertNotIn("/", kwargs["headers"]["X-Ca-Sign"])
+        self.assertEqual(api.user_token, "token-abc")
+        self.assertEqual(api.api_server, "https://apis-eu-frankfurt.cloudedge360.com")
+
+    def test_rejected_legacy_login_falls_back_to_the_standard_login(self):
+        api = login_client("pettec", answer("1004", "nope"), answer("1001", result=OK_RESULT))
+        with self.assertLogs(API._LOGGER, "WARNING") as logs:
+            api._do_login()
+        self.assertIn("1004", "\n".join(logs.output))
+        standard = api._http_post.call_args_list[1]
+        self.assertEqual(standard.args[0], "https://apis-redirected.example/meari/app/login")
+        self.assertEqual(standard.kwargs["data"]["iotType"], "4")
+        self.assertNotEqual(standard.kwargs["data"]["userAccount"], "cat@example.invalid")
+        # The standard login keeps the redirect's API host.
+        self.assertEqual(api.api_server, "https://apis-redirected.example")
+        self.assertEqual(api.user_token, "token-abc")
+
+    def test_both_logins_rejected_raises_with_the_last_code(self):
+        api = login_client("pettec", answer("1004", "a"), answer("1005", "b"))
+        with self.assertLogs(API._LOGGER, "WARNING"):
+            with self.assertRaises(PermissionError) as ctx:
+                api._do_login()
+        self.assertIn("1005", str(ctx.exception))
+        self.assertEqual(api._http_post.call_count, 2)
+
+    def test_legacy_http_error_moves_on_to_the_standard_login(self):
+        broken = Mock()
+        broken.raise_for_status.side_effect = API.requests.HTTPError("403")
+        api = login_client("pettec", broken, answer("1001", result=OK_RESULT))
+        with self.assertLogs(API._LOGGER, "WARNING"):
+            api._do_login()
+        self.assertEqual(api._http_post.call_count, 2)
+
+    def test_other_profiles_send_only_the_standard_login(self):
+        api = login_client("cloudedge", answer("1004", "nope"))
+        with self.assertRaises(PermissionError):
+            api._do_login()
+        self.assertEqual(api._http_post.call_count, 1)
+        self.assertEqual(api._http_post.call_args.kwargs["data"]["iotType"], "4")
 
 
 if __name__ == "__main__":

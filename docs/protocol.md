@@ -35,6 +35,14 @@ ordering, source-idle recovery, wake retries) see [streaming.md](streaming.md).
   app's own pair first and the SDK pair second. The first signed request, the
   redirect, carries no password, so the fallback happens there; the pair that
   works stays selected for the login and later logins.
+- `pettec` also sets `legacy_login`: login first sends the older Snoop Cube
+  5.x body (plain `userAccount`, `iotType` 3, no `localTime`/`equipmentNo`)
+  to the redirect host with a URL-safe base64 `X-Ca-Sign`, then takes the
+  regional API host from the `apis-<region>.cloudedge360.com` host of the
+  account's `imageUrl`. If that is rejected it sends the standard login.
+  With `legacy_login` a failed redirect is not fatal: login goes to the
+  redirect host directly, as the older app never calls the redirect. Each
+  rejected attempt is logged with its `resultCode` and `resultMsg`.
 - Login starts with the app redirect endpoint, then normal signed Meari API
   requests fetch device lists, IoT config, model values, wake controls and
   OpenAPI credentials.

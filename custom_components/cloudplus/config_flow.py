@@ -102,9 +102,14 @@ class CloudEdgeMeariConfigFlow(ConfigFlow, domain=DOMAIN):
             )
             try:
                 await self.hass.async_add_executor_job(client.login)
-            except PermissionError:
+            except PermissionError as err:
+                _LOGGER.warning(
+                    "Login rejected for app profile %s, country %s: %s",
+                    app_profile, country_code, err,
+                )
                 errors["base"] = "invalid_auth"
-            except (ConnectionError, OSError):
+            except (ConnectionError, OSError) as err:
+                _LOGGER.warning("Could not reach the Meari cloud: %s", err)
                 errors["base"] = "cannot_connect"
             except (RuntimeError, ValueError, KeyError):
                 _LOGGER.exception("Unexpected exception during login")
@@ -123,9 +128,13 @@ class CloudEdgeMeariConfigFlow(ConfigFlow, domain=DOMAIN):
                     },
                 )
 
-        return self.async_show_form(
-            step_id="user", data_schema=STEP_USER_DATA_SCHEMA, errors=errors
-        )
+        schema = STEP_USER_DATA_SCHEMA
+        if user_input is not None:
+            # Keep what was entered (not the password) so a retry doesn't
+            # silently fall back to the default country and app profile.
+            kept = {k: v for k, v in user_input.items() if k != CONF_PASSWORD}
+            schema = self.add_suggested_values_to_schema(schema, kept)
+        return self.async_show_form(step_id="user", data_schema=schema, errors=errors)
 
     async def async_step_import(self, import_data: dict[str, Any]) -> ConfigFlowResult:
         """Create a camera entry from account setup (migration + auto-discovery)."""

@@ -66,6 +66,10 @@ class AppProfileConfig:
     signaling_app_ver: str = ""
     encrypted_login: bool = False
     vvp_stream_flag: int = 1
+    # Try the older app login first (plain account, iotType 3, sent to the
+    # redirect host) before the standard one. Also lets login go ahead when
+    # the redirect fails, as that older app never calls it.
+    legacy_login: bool = False
     # X-Ca (key, secret) pairs for requests made before login, in the order
     # to try them. Empty means the shared Meari SDK pair.
     ca_credentials: tuple[tuple[str, str], ...] = ()
@@ -130,6 +134,7 @@ APP_PROFILE_CONFIG: dict[str, AppProfileConfig] = {
         "510",
         REDIRECT_URL,
         "11",
+        legacy_login=True,
         ca_credentials=(
             (SNOOPCUBE_CA_KEY, SNOOPCUBE_CA_SECRET),
             (DEFAULT_CA_KEY, DEFAULT_CA_SECRET),
@@ -172,6 +177,11 @@ CAMERA_CATEGORIES = {
 def _hmac_sha1_b64(message: str, key: str) -> str:
     sig = hmac.new(key.encode(), message.encode(), hashlib.sha1).digest()
     return base64.b64encode(sig).decode()
+
+
+def _hmac_sha1_b64url(message: str, key: str) -> str:
+    sig = hmac.new(key.encode(), message.encode(), hashlib.sha1).digest()
+    return base64.urlsafe_b64encode(sig).decode()
 
 
 def _md5_hex(text: str) -> str:
@@ -334,6 +344,7 @@ class MeariApiClient:
         self._ttid = cfg.ttid
         self._signaling_app_ver = cfg.signaling_app_ver or f"{cfg.app_ver}a16"
         self._encrypted_login = cfg.encrypted_login
+        self._legacy_login = cfg.legacy_login
         self.vvp_stream_flag = cfg.vvp_stream_flag
         candidates = cfg.ca_credentials or ((DEFAULT_CA_KEY, DEFAULT_CA_SECRET),)
         # Keep the pair a previous login found working; start over only when
@@ -381,7 +392,7 @@ class MeariApiClient:
     # X-Ca-* header auth
     # ------------------------------------------------------------------
 
-    def _ca_headers(self, api_path: str) -> dict:
+    def _ca_headers(self, api_path: str, urlsafe: bool = False) -> dict:
         ts = str(int(time.time() * 1000))
         nonce = str(random.randint(100000, 999999))
         if self.user_token:
@@ -395,7 +406,7 @@ class MeariApiClient:
             f"|X-Ca-Timestamp={ts}"
             f"|X-Ca-Nonce={nonce}"
         )
-        sign = _hmac_sha1_b64(msg, sign_key)
+        sign = (_hmac_sha1_b64url if urlsafe else _hmac_sha1_b64)(msg, sign_key)
         return {
             "X-Ca-Timestamp": ts,
             "X-Ca-Key": ca_key,
@@ -562,6 +573,15 @@ class MeariApiClient:
         self._ca_index = start
         if last_err is None:  # only if a profile listed no key pair at all
             raise RuntimeError(f"No app key pair for profile {self.app_profile}")
+        if self._legacy_login:
+            # The older app logs in on the redirect host without a redirect.
+            _LOGGER.warning(
+                "Profile %s: redirect failed (%s); logging in on %s directly",
+                self.app_profile, last_err, self._redirect_url,
+            )
+            self.api_server = self._redirect_url
+            self._apply_platform_defaults()
+            return
         raise last_err
 
     def _redirect(self) -> None:
@@ -602,62 +622,124 @@ class MeariApiClient:
         self.country_code = result.get("countryCode", self.country_code)
         self._apply_platform_defaults()
 
+    def _standard_login_params(self, path: str, password: str) -> dict:
+        ts = int(time.time() * 1000)
+        params = {
+            "phoneType": PHONE_TYPE,
+            "sourceApp": self._source_app,
+            "appVer": self._app_ver,
+            "appVerCode": self._app_ver_code,
+            "countryCode": self.country_code,
+            "phoneCode": self.phone_code,
+            "lngType": "en",
+            "t": str(ts),
+            "userAccount": _encode_user_account(
+                self.email,
+                path,
+                ts,
+                self._partner_id,
+                self._ttid,
+            ),
+            "localTime": str(ts),
+            "password": _des_encrypt(password),
+            "iotType": "4",
+            "equipmentNo": " ",
+        }
+        if self._encrypted_login:
+            params["encryStatus"] = "1"
+        return params
+
+    def _legacy_login_params(self, password: str) -> dict:
+        """Login body of the older apps (Snoop Cube 5.x): plain account, iotType 3."""
+        return {
+            "phoneType": PHONE_TYPE,
+            "sourceApp": self._source_app,
+            "appVer": self._app_ver,
+            "iotType": "3",
+            "lngType": "en",
+            "userAccount": self.email,
+            "password": _des_encrypt(password),
+            "phoneCode": self.phone_code,
+            "appVerCode": self._app_ver_code,
+            "t": str(int(time.time() * 1000)),
+            "countryCode": self.country_code,
+        }
+
+    def _adopt_regional_api_server(self, result: dict) -> None:
+        """After a login on the global host, use the account's regional API host.
+
+        The older apps read it from the avatar URL host (``apis-<region>``).
+        """
+        host = _host(str(result.get("imageUrl") or ""))
+        if host.startswith("apis-") and host.endswith(".cloudedge360.com"):
+            regional = f"https://{host}"
+            if regional != self.api_server:
+                _LOGGER.debug(
+                    "Profile %s: using regional API host %s (was %s)",
+                    self.app_profile, regional, self.api_server,
+                )
+            self.api_server = regional
+            self._apply_platform_defaults()
+
     def _do_login(self) -> None:
         path = "/meari/app/login"
-        url = self.api_server + path
+        styles = ("legacy", "standard") if self._legacy_login else ("standard",)
 
         last_code: str = ""
         last_msg: str = ""
 
-        for idx, password_candidate in enumerate(
-            _password_variants(self.password), start=1
-        ):
-            ts = int(time.time() * 1000)
-            params = {
-                "phoneType": PHONE_TYPE,
-                "sourceApp": self._source_app,
-                "appVer": self._app_ver,
-                "appVerCode": self._app_ver_code,
-                "countryCode": self.country_code,
-                "phoneCode": self.phone_code,
-                "lngType": "en",
-                "t": str(ts),
-                "userAccount": _encode_user_account(
-                    self.email,
-                    path,
-                    ts,
-                    self._partner_id,
-                    self._ttid,
-                ),
-                "localTime": str(ts),
-                "password": _des_encrypt(password_candidate),
-                "iotType": "4",
-                "equipmentNo": " ",
-            }
-            if self._encrypted_login:
-                params["encryStatus"] = "1"
-
-            headers = self._ca_headers(path)
-            r = self._http_post(url, data=params, headers=headers)
-            r.raise_for_status()
-            data = r.json()
-
-            result_code = str(data.get("resultCode", ""))
-            if result_code == "1001":
-                if idx > 1:
-                    _LOGGER.info(
-                        "Login succeeded after password apostrophe normalization for account %s",
-                        self.email,
+        for style in styles:
+            for idx, password_candidate in enumerate(
+                _password_variants(self.password), start=1
+            ):
+                if style == "legacy":
+                    url = self._redirect_url + path
+                    params = self._legacy_login_params(password_candidate)
+                    headers = self._ca_headers(path, urlsafe=True)
+                else:
+                    url = self.api_server + path
+                    params = self._standard_login_params(path, password_candidate)
+                    headers = self._ca_headers(path)
+                try:
+                    r = self._http_post(url, data=params, headers=headers)
+                    r.raise_for_status()
+                    data = r.json()
+                except (requests.RequestException, ValueError) as err:
+                    if style == styles[-1]:
+                        raise
+                    _LOGGER.warning(
+                        "Login (%s style, profile %s) failed: %s",
+                        style, self.app_profile, err,
                     )
-                result = data["result"]
-                self.user_id = result["userID"]
-                self.client_id = str(result.get("clientId") or "").strip()
-                self.user_token = result["userToken"]
-                self._apply_login_iot_config(result)
-                return
+                    break
 
-            last_code = result_code
-            last_msg = str(data.get("resultMsg") or "")
+                result_code = str(data.get("resultCode", ""))
+                if result_code == "1001":
+                    if idx > 1:
+                        _LOGGER.info(
+                            "Login succeeded after password apostrophe normalization for account %s",
+                            self.email,
+                        )
+                    if len(styles) > 1:
+                        _LOGGER.info(
+                            "Profile %s: login accepted (%s style)", self.app_profile, style
+                        )
+                    result = data["result"]
+                    self.user_id = result["userID"]
+                    self.client_id = str(result.get("clientId") or "").strip()
+                    self.user_token = result["userToken"]
+                    if style == "legacy":
+                        self._adopt_regional_api_server(result)
+                    self._apply_login_iot_config(result)
+                    return
+
+                last_code = result_code
+                last_msg = str(data.get("resultMsg") or "")
+                if len(styles) > 1:
+                    _LOGGER.warning(
+                        "Login (%s style, profile %s) answered %s (%s)",
+                        style, self.app_profile, last_code, last_msg,
+                    )
 
         if last_msg:
             raise PermissionError(f"Login failed: {last_code} ({last_msg})")

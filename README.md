@@ -43,7 +43,9 @@ and, for a German account, country code `DE` and phone code `49`.
 - The profile uses the Snoop Cube app identity (`sourceApp` 11, app 5.10.1)
   and signs its first requests with the key pair from the Snoop Cube app. If
   the server rejects that pair, it falls back to the shared Meari SDK pair and
-  logs which one worked.
+  logs which one worked. Login first uses the Snoop Cube app's own (older)
+  login request, then the standard one; a rejected attempt is logged with the
+  cloud's result code.
 - The VVP stream flag for this app is not confirmed yet (`1` is used, like
   most profiles). If live view stays black while the camera reports itself as
   streaming, please open an issue with debug logs.
